@@ -7,8 +7,10 @@ usage:
 One line per configuration: FAILED (robot stopped), off lane runs (robot more than half a furrow from the true lane
 centre: the dangerous outcome), losses, worst error, runs with wheel contact, the miscounted lane rows (LANEROWS=0).
 
-Reference (commit 5ad5794, seeds 7..36): core set: weeds2 0 FAILED 0 off lane, beds3 / seed3 / straight perfect,
-seed3 + weeds (auto) 5 FAILED 0 off lane; stress: weeds2 WF=0.6 9 FAILED 4 off lane, WF=0.8 18 FAILED 10 off lane."""
+Reference (seeds 7..36), with the lane edge check: core set: weeds2 0 FAILED 0 off lane, beds3 / seed3 / straight
+perfect, seed3 + weeds (auto) 5 FAILED 0 off lane, the same with LANEROWS=3 1 FAILED 1 off lane (seed 30, as before
+the check); FIELD=onion2 0 FAILED 0 off lane, worst 11 cm (before: 7 FAILED, 6 off lane, worst 94 cm). Stress (commit
+5ad5794): weeds2 WF=0.6 9 FAILED 4 off lane, WF=0.8 18 FAILED 10 off lane."""
 import argparse, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 

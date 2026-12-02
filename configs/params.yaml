@@ -97,6 +97,10 @@
     # a lane row whose plants are much narrower than those of the other rows over the last
     # metre is weeds (e.g. in a wheel path two furrows wide): the lane slid, rows lost
     crop_width_ratio: 0.4          # 0.0: off (needs point_extraction: bands); not used while the rows are < 3 cm wide (seedlings)
+    # the wheel paths beside the lane, seen empty at the start of the row, stay so: a crop row coming in
+    # one furrow past an outer row (more than edge_row_ratio x the plants of a lane row, over the view)
+    # means the lane slid by one row (in a bend, dense rows such as onions slide all together): rows lost
+    edge_row_ratio: 0.75           # 0.0: off
     # end of row: no row plant ahead in row_end_frames images -> EXIT: drive on along the lane
     # (odometry) until base_link is row_end_offset past the last plant, then vs_nav/row_end
     row_end_frames: 5

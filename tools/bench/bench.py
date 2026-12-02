@@ -25,9 +25,10 @@ Field and run settings are environment variables (defaults of the FIELD preset):
   VBC=clean                  vision box under the robot (5 % misclassified, VBERR) feeding RowTracker.boxDetections
   CONTACT                    wheel axis to plant centre distance counted as a contact (m, 0.1575 = stem under the tyre)
   TRACE=x0,x1                print the tracker state between x0 and x1
+  ER                         tracker edgeRowRatio (lane edge check, 0: off)
 Prints one result line ('ROWSFOUND n of R | [FAILED] seed s: dist m, losses k, frames off lane N, err ...'),
 a WHEELS line (closest wheel-to-crop distances, contact frames) and FAILSTATUS when the run stops."""
-import os, sys, math, random, importlib.util
+import os, sys, math, random, inspect, importlib.util
 import numpy as np
 
 E = os.environ.get
@@ -125,7 +126,11 @@ p = dict(minRows=2, minPoints=3, furrowWidth=float(E('FURROW', 0.0)), furrowTole
          rowConsistency=float(E('RC', 0.35)), cropWidthRatio=float(E('CWR', 0.4)))
 if E('GS'):
     p['growStep'] = float(E('GS'))
+if E('ER'):
+    p['edgeRowRatio'] = float(E('ER'))
 T = gt.RowTracker(P, p)
+# trackers since the lane edge check take all plants of the view (older ones: rows only)
+ALLPIX = 'allPixels' in inspect.signature(T.update).parameters
 vbrng = np.random.default_rng(seed + 2000)
 
 x, y = 0.0, laneY(0.0) + float(E('Y0', 0.0))
@@ -197,7 +202,8 @@ while x < L - 8:
             inb = (bx > 0.13) & (bx < 0.69) & (by > -1.2) & (by < 0.6)
             cr = (pl[inb, 3] > 0.5) ^ (vbrng.random(np.count_nonzero(inb)) < float(E('VBERR', 0.05)))
             T.boxDetections(pose, np.c_[bx[inb], by[inb]] + vbrng.normal(0, 0.01, (np.count_nonzero(inb), 2)), cr)
-        if not T.update(rowPixels, pose, xRef, xNear, (xNear + xFar) / 2, False, rowWidths):
+        if not T.update(rowPixels, pose, xRef, xNear, (xNear + xFar) / 2, False, rowWidths,
+                        **(dict(allPixels=pix) if ALLPIX else {})):
             if TRACE and TRACE[0] < x < TRACE[1]:
                 print('x %5.2f LOST %s true err %+.1f' % (x, T.status, 100 * (y - laneY(x))))
             losses += 1

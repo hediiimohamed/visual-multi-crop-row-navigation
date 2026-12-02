@@ -151,6 +151,7 @@ class vs_nodeHandler(Node):
         self.declare_parameter('max_curvature', 0.2)            # 1/m, sharpest row bend fitted (0: straight lines)
         self.declare_parameter('row_consistency', 0.35)         # furrow, a row further from its place in the lane is not used
         self.declare_parameter('crop_width_ratio', 0.4, ParameterDescriptor(dynamic_typing=True))  # lane row narrower than this x the others: weeds (0.0: off)
+        self.declare_parameter('edge_row_ratio', 0.75, ParameterDescriptor(dynamic_typing=True))  # crop row past a lane edge seen empty at the row start: lane slid (0.0: off)
         self.declare_parameter('min_row_points', 4)
         # recovery when the rows are lost: stop, scan, creep forward, give up
         self.declare_parameter('recovery_scan_time', 1.0)       # s scanning while stopped
@@ -334,6 +335,7 @@ class vs_nodeHandler(Node):
             "maxCurvature": self.get_parameter('max_curvature').value,
             "rowConsistency": self.get_parameter('row_consistency').value,
             "cropWidthRatio": float(self.get_parameter('crop_width_ratio').value),
+            "edgeRowRatio": float(self.get_parameter('edge_row_ratio').value),
             "maxFurrowWidth": self.get_parameter('max_furrow_width').value,
             "laneRows": self.get_parameter('lane_rows').value,
             "initConfirmFrames": self.get_parameter('init_confirm_frames').value,

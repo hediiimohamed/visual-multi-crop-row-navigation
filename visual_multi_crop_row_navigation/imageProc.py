@@ -576,7 +576,12 @@ class imageProc:
             return self.cropLaneFound, self.cropRowEnd, self.P, self.ang
         # plants of the rows in the far half of the view: the row goes on
         xAhead = (xNear + xFar) / 2
-        if not tracker.update(self.rowPixels, self.robotPose, xRef, xNear, xAhead, self.exiting, self.rowWidths):
+        # all plants of the tracked view, also those off the rows: the lane edge check (wheel paths)
+        u, v = self.plantCenters2D
+        inScan = (v >= self.trackerParams["bottomOffset"]) & (v <= self.imgHeight - self.trackerParams["topOffset"])
+        allPixels = np.c_[u[inScan], v[inScan]]
+        if not tracker.update(self.rowPixels, self.robotPose, xRef, xNear, xAhead, self.exiting, self.rowWidths,
+                              allPixels):
             self.trackStatus = tracker.status
             self.log('#[ERR] ' + tracker.status)
             self.cropLaneFound = False

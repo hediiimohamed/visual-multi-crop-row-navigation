@@ -110,6 +110,18 @@ def fitCurve(x, y, w, maxCurvature, minSpan=2.5):
     return a, b, c
 
 
+def bandSupport(x, u, places, furrow, x0):
+    """per lateral place (u: lateral of each plant from the lane center line): the plants within a
+    quarter furrow of it, and the length of row they cover, as the number of 0.25 m steps from x0
+    holding some (a crop row covers the whole view, a weed patch a part of it)"""
+    steps = np.floor((np.asarray(x) - x0) / 0.25)
+    out = []
+    for o in places:
+        m = np.abs(u - o) < 0.25 * furrow
+        out.append((np.count_nonzero(m), len(np.unique(steps[m]))))
+    return np.array(out, dtype=float).reshape(-1, 2)
+
+
 class RowTracker:
 
     def __init__(self, projector, params):
@@ -128,6 +140,8 @@ class RowTracker:
         self.boxWeeds = np.zeros((0, 2))   # vision box (cameras under the robot): weeds / crops in odom
         self.boxCrops = np.zeros((0, 2))
         self.offLaneFrames = 0      # init images in a row finding the lane with the robot too far from it
+        self.laneEdges = (False, False)   # wheel path (right, left of the lane) seen empty at the start of the row
+        self.edgeInit = (False, False)
 
     def reset(self):
         # lane of this row (row offsets, furrow, last center in odom), kept across a recovery
@@ -153,6 +167,7 @@ class RowTracker:
         self.noPlantSeen = 0       # images in a row without any row plant in the whole view
         self.lastAheadOdometer = 0.0   # odometer when row plants were last seen ahead
         self.cropSupport = None    # per row, over the last metre: [ground width sum, points] of its plants
+        self.edgeFrames = 0        # images with a crop row past a lane edge, since the last one checked clear
 
     # ------------------------------------------------------------------ geometry
     def viewRange(self, imgHeight, topOffset):
@@ -274,6 +289,8 @@ class RowTracker:
             # laneRows 0: the rows of the lane confirmed at the start of the row, for the recovery
             # (not those of a single image: one can miss a row)
             self.laneRowsFound = len(self.offsets)
+            # and its edges: the wheel paths seen empty then must stay so (see _edgeRow)
+            self.laneEdges = self.edgeInit
         self.initialized = True
         return True
 
@@ -381,6 +398,8 @@ class RowTracker:
             starts = range(len(chain) - laneRows + 1)
             k = min(starts, key=lambda j: abs(np.mean(chain[j:j + laneRows]) - self.p['targetOffset']))
             chain = chain[k:k + laneRows]
+        if self.lane is None:
+            self.edgeInit = self._emptyEdges(robot[:, 0], lat, chain, furrow, heading, xRef)
 
         # each row: its plants, line fitted on them
         gate = min(0.4 * furrow, max(self.p['gateRatio'] * furrow, self.p['minGate']))
@@ -512,11 +531,12 @@ class RowTracker:
         return False
 
     # ------------------------------------------------------------------ tracking
-    def update(self, rowPixels, pose, xRef, xNear, xAhead=None, exiting=False, rowWidths=None):
+    def update(self, rowPixels, pose, xRef, xNear, xAhead=None, exiting=False, rowWidths=None, allPixels=None):
         """returns True while the lane is tracked; self.status tells why not.
         xAhead: plants of the rows beyond it count as 'row continues' (row end detection).
         exiting: past the last plants, keep the lane from the history / odometry, never lost.
-        rowWidths: vegetation width (pixels) of each point of rowPixels, if known"""
+        rowWidths: vegetation width (pixels) of each point of rowPixels, if known.
+        allPixels: all plants (u, v) of the tracked view, also those off the rows: lane edge check"""
         odometerBefore = self.odometer
         self._advance(pose)
         gate = max(self.p['gateRatio'] * self.furrowWidth, self.p['minGate'])
@@ -653,6 +673,13 @@ class RowTracker:
             reason = 'heading error %.1f deg > %.1f deg' % (heading, self.p['maxHeadingError'])
         else:
             reason = self._weakRow()
+        if reason is None and not exiting:
+            # a crop row past a lane edge: lost once seen in more than maxBadFrames images (others too
+            # sparse to tell in between). One image alone changes nothing (a weed patch at the edge)
+            edge = self._edgeRow(allPixels, pose, lateral, b, c, xRef, xNear)
+            if edge is not None and self.edgeFrames > self.p['maxBadFrames']:
+                self.status = 'lost: ' + edge
+                return False
         if reason is not None and exiting:
             self.rows = newRows
             return self._deadReckoning(pose, xRef, reason)
@@ -773,6 +800,64 @@ class RowTracker:
             return None
         return 'row %s: small plants only (%.0f cm wide, rows %.0f cm): weeds, not the crop rows' % (
             ','.join(str(k + 1) for k in weak), 100 * np.nanmin(mean), 100 * ref)
+
+    def _emptyEdges(self, x, lat, chain, furrow, heading, xRef):
+        """at the start of the row: (right, left), the wheel path one furrow beyond each outer row
+        of the lane is in the view and holds no crop row (less than half the plants of a lane row
+        there). x, lat: the plants, along and across the lane (lat as the rows chain)"""
+        rows = bandSupport(x, lat, chain, furrow, float(np.min(x)))
+        seen = rows[rows[:, 0] >= self.p['minPoints']]
+        if len(seen) < 2:
+            return False, False
+        n, cover = np.median(seen[:, 0]), np.median(seen[:, 1])
+        if n < 2 * self.p['minPoints'] or cover < 3:
+            return False, False
+        xs = np.linspace(float(np.min(x)), float(np.max(x)), 12)
+        width = 2 * self.projector.K[2] + 1
+        out = []
+        for o in (chain[0] - furrow, chain[-1] + furrow):
+            u, _ = self.projector.groundToPixel(xs, o + math.tan(heading) * (xs - xRef))
+            visible = np.mean((np.asarray(u) >= 0) & (np.asarray(u) < width)) >= 0.7
+            m, c = bandSupport(x, lat, [o], furrow, float(np.min(x)))[0]
+            out.append(bool(visible and min(m / n, c / cover) < 0.5))
+        return tuple(out)
+
+    def _edgeRow(self, allPixels, pose, a, b, c, xRef, xNear):
+        """a crop row one furrow beyond an outer row of the lane, where the start of the row showed
+        an empty wheel path: the lane slid by one row. In a bend, dense rows (onions) all move onto
+        their neighbours together: they stay evenly spaced and agree, the robot follows them onto
+        the crops, no other check sees it. The lane edge does: past the outer row a crop row comes in
+        (and the other outer row goes into the wheel path). allPixels: all plants of the tracked view"""
+        ratio = self.p.get('edgeRowRatio', 0.75)
+        if allPixels is None or ratio <= 0 or not any(self.laneEdges) or len(allPixels) == 0:
+            return None
+        robot, _ = self._project(allPixels, pose)
+        robot = robot[robot[:, 0] >= xNear]
+        if len(robot) == 0:
+            return None
+        x = robot[:, 0]
+        u = robot[:, 1] - (a + b * (x - xRef) + c * (x - xRef) ** 2)
+        offs = sorted(self.laneOffsets)
+        f = self.furrowWidth
+        support = bandSupport(x, u, offs + [offs[0] - f, offs[-1] + f], f, xNear)
+        rows = support[:-2]
+        seen = rows[rows[:, 0] >= self.p['minPoints']]
+        if len(seen) < 2:
+            return None
+        n, cover = np.median(seen[:, 0]), np.median(seen[:, 1])
+        if n < 2 * self.p['minPoints'] or cover < 3:
+            # too few plants in the lane rows to tell (seedlings, gaps): the images with a row past
+            # the edge before are not forgotten
+            return None
+        for k, side in enumerate(('right', 'left')):
+            m, cv = support[len(offs) + k]
+            score = min(m / n, cv / cover)
+            if self.laneEdges[k] and score > ratio:
+                self.edgeFrames += 1
+                return 'a crop row one furrow past the %s edge of the lane (%.0f %% of a lane row): the lane ' \
+                       'slid by one row' % (side, 100 * score)
+        self.edgeFrames = 0
+        return None
 
     def _deadReckoning(self, pose, xRef, reason):
         """keep the last lane center line (odom): straight on with the odometry"""
